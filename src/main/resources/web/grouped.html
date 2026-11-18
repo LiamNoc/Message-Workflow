@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Message Workflow Statistics</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">Message Workflow</div>
+    <nav class="tabs">
+      <a href="/">Overview</a>
+      <a href="/operators">By operator</a>
+      <a href="/customers">By customer</a>
+      <a href="/customers-operators">By customer &amp; operator</a>
+    </nav>
+  </div>
+</div>
+<main>
+  <header>
+    <h1 id="title">Loading…</h1>
+    <div class="meta"><span id="dot" class="status-dot"></span><span id="updated">Loading…</span></div>
+  </header>
+
+  <div id="error" class="error"></div>
+
+  <section class="card">
+    <div class="card-head">
+      <h2 id="summary"></h2>
+      <div class="controls">
+        <select id="operatorFilter" hidden aria-label="Filter by mobile operator"></select>
+        <input id="search" type="search" placeholder="Search…" aria-label="Search">
+      </div>
+    </div>
+    <div class="table-wrap scroll">
+      <table>
+        <thead><tr id="head"></tr></thead>
+        <tbody id="rows"></tbody>
+        <tfoot><tr id="foot"></tr></tfoot>
+      </table>
+    </div>
+    <div class="legend">
+      <span style="--c:var(--ok)">Successful</span>
+      <span style="--c:var(--pending)">Pending</span>
+      <span style="--c:var(--fail)">Failed</span>
+    </div>
+    <div class="note">Percentages are of each row's messages. Click a column heading to sort. Refreshes every 5 seconds.</div>
+  </section>
+</main>
+
+<script>
+  const PAGES = {
+    '/operators':           { by: 'operator',          title: 'By mobile operator',           noun: 'operators' },
+    '/customers':           { by: 'customer',          title: 'By customer',                  noun: 'customers' },
+    '/customers-operators': { by: 'customer-operator', title: 'By customer & mobile operator', noun: 'customer / operator pairs' },
+  };
+  const page = PAGES[location.pathname] || PAGES['/operators'];
+  document.title = page.title + ' · Message Workflow';
+  document.getElementById('title').textContent = page.title;
+  for (const a of document.querySelectorAll('.tabs a')) {
+    if (a.getAttribute('href') === location.pathname) a.setAttribute('aria-current', 'page');
+  }
+
+  const REFRESH_MS = 5000;
+  const nf = new Intl.NumberFormat();
+  const pct = (n, total) => total ? (100 * n / total).toFixed(1) + '%' : '0.0%';
+
+  function el(tag, attrs = {}, ...children) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'style') e.style.cssText = v;
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else e.setAttribute(k, v);
+    }
+    for (const c of children) e.append(c);
+    return e;
+  }
+
+  // Numeric columns; "pct" ones also show a percentage of the row total.
+  const NUM_COLS = [
+    { key: 'total',      label: 'Messages' },
+    { key: 'ao',         label: 'From app (AO)' },
+    { key: 'mo',         label: 'From mobile (MO)' },
+    { key: 'enroute',    label: 'Enroute',    pct: true },
+    { key: 'pending',    label: 'Pending',    pct: true },
+    { key: 'successful', label: 'Successful', pct: true },
+    { key: 'failed',     label: 'Failed',     pct: true },
+  ];
+
+  let data = null;
+  let sort = { col: 'total', dir: -1 };  // col: a NUM_COLS key, or "k0"/"k1" for the text columns
+
+  function columns() {
+    const keyCols = data.keyLabels.map((label, i) => ({ key: 'k' + i, label, text: true }));
+    return [...keyCols, ...NUM_COLS];
+  }
+
+  const value = (row, col) => col.text ? row.keys[+col.key.slice(1)] : row[col.key];
+
+  function visibleRows() {
+    const q = document.getElementById('search').value.trim().toLowerCase();
+    const op = document.getElementById('operatorFilter').value;
+    const opIndex = data.keyLabels.indexOf('Mobile operator');
+    let rows = data.rows.filter(r =>
+      (!q || r.keys.some(k => k.toLowerCase().includes(q))) &&
+      (!op || r.keys[opIndex] === op));
+
+    const col = columns().find(c => c.key === sort.col);
+    rows = rows.slice().sort((a, b) => {
+      const va = value(a, col), vb = value(b, col);
+      const cmp = col.text ? va.localeCompare(vb) : va - vb;
+      return cmp * sort.dir || b.total - a.total || a.keys.join().localeCompare(b.keys.join());
+    });
+    return rows;
+  }
+
+  function setSort(key) {
+    if (sort.col === key) sort.dir = -sort.dir;
+    else sort = { col: key, dir: key.startsWith('k') ? 1 : -1 };
+    render();
+  }
+
+  function mixBar(r) {
+    const parts = [['successful', 'var(--ok)'], ['pending', 'var(--pending)'], ['failed', 'var(--fail)']];
+    return el('div', { class: 'bar mini', title: `Successful ${r.successful}, pending ${r.pending}, failed ${r.failed}` },
+      ...parts.map(([k, c]) => el('div', { style: `width:${r.total ? 100 * r[k] / r.total : 0}%;background:${c}` })));
+  }
+
+  function cells(r) {
+    return [
+      ...data.keyLabels.map((_, i) => el('td', { class: 'text' }, r.keys[i])),
+      ...NUM_COLS.map(c => el('td', {}, nf.format(r[c.key]),
+        ...(c.pct ? [el('span', { class: 'p' }, pct(r[c.key], r.total))] : []))),
+      el('td', {}, mixBar(r)),
+    ];
+  }
+
+  function render() {
+    if (!data) return;
+
+    document.getElementById('head').replaceChildren(
+      ...columns().map(c => {
+        const th = el('th', { class: 'sortable' + (c.text ? ' text' : ''), onclick: () => setSort(c.key) }, c.label);
+        if (sort.col === c.key) th.setAttribute('aria-sort', sort.dir > 0 ? 'ascending' : 'descending');
+        return th;
+      }),
+      el('th', { class: 'text' }, 'Report mix'));
+
+    const rows = visibleRows();
+    const body = document.getElementById('rows');
+    if (rows.length === 0) {
+      body.replaceChildren(el('tr', {}, el('td', { class: 'empty', colspan: String(columns().length + 1) }, 'No matching rows.')));
+    } else {
+      body.replaceChildren(...rows.map(r => el('tr', {}, ...cells(r))));
+    }
+
+    const totals = { keys: data.keyLabels.map((_, i) => i === 0 ? 'Total' : '') };
+    for (const c of NUM_COLS) totals[c.key] = rows.reduce((sum, r) => sum + r[c.key], 0);
+    document.getElementById('foot').replaceChildren(...cells(totals));
+
+    const filtered = rows.length !== data.rows.length;
+    document.getElementById('summary').textContent =
+      `${nf.format(rows.length)} ${page.noun}` + (filtered ? ` (of ${nf.format(data.rows.length)})` : '') +
+      ` · ${nf.format(totals.total)} messages`;
+  }
+
+  function updateOperatorFilter() {
+    const select = document.getElementById('operatorFilter');
+    const opIndex = data.keyLabels.indexOf('Mobile operator');
+    if (data.keyLabels.length < 2 || opIndex < 0) { select.hidden = true; return; }
+    const current = select.value;
+    const ops = [...new Set(data.rows.map(r => r.keys[opIndex]))].sort();
+    select.replaceChildren(el('option', { value: '' }, 'All operators'),
+      ...ops.map(o => el('option', { value: o }, o)));
+    select.value = ops.includes(current) ? current : '';
+    select.hidden = false;
+  }
+
+  function showStatus(ok, text) {
+    document.getElementById('dot').className = 'status-dot' + (ok ? '' : ' err');
+    document.getElementById('updated').textContent = text;
+  }
+
+  async function refresh() {
+    const errBox = document.getElementById('error');
+    try {
+      const res = await fetch('/api/groups?by=' + encodeURIComponent(page.by), { cache: 'no-store' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || res.statusText);
+      data = json;
+      updateOperatorFilter();
+      render();
+      errBox.style.display = 'none';
+      showStatus(true, 'Updated ' + new Date().toLocaleTimeString());
+    } catch (e) {
+      errBox.textContent = 'Could not load statistics: ' + e.message +
+        (e instanceof TypeError ? ' (is the Java app still running?)' : '');
+      errBox.style.display = 'block';
+      showStatus(false, 'Update failed ' + new Date().toLocaleTimeString());
+    }
+  }
+
+  document.getElementById('search').addEventListener('input', render);
+  document.getElementById('operatorFilter').addEventListener('change', render);
+  refresh();
+  setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>
