@@ -1,9 +1,9 @@
 package com.example.messageworkflow;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.function.ToLongFunction;
@@ -49,6 +49,7 @@ record Stats(Counts ao, Counts mo, OffsetDateTime firstAt, OffsetDateTime lastAt
                    min("timestamp")                             AS first_at,
                    max("timestamp")                             AS last_at
             FROM message_workflow
+            %s
             GROUP BY type
             """;
 
@@ -57,14 +58,19 @@ record Stats(Counts ao, Counts mo, OffsetDateTime firstAt, OffsetDateTime lastAt
     }
 
     static Stats load() throws SQLException {
+        return load(Period.UNBOUNDED);
+    }
+
+    static Stats load(Period.Range range) throws SQLException {
         Counts ao = Counts.EMPTY;
         Counts mo = Counts.EMPTY;
         OffsetDateTime firstAt = null;
         OffsetDateTime lastAt = null;
 
         try (Connection conn = Db.connect();
-             Statement st = conn.createStatement();
-             ResultSet rs = st.executeQuery(STATS_SQL)) {
+             PreparedStatement ps = conn.prepareStatement(STATS_SQL.formatted(range.whereClause()))) {
+            range.bind(ps);
+            ResultSet rs = ps.executeQuery();
 
             while (rs.next()) {
                 Counts c = new Counts(rs.getLong("total"), rs.getLong("enroute"),

@@ -11,18 +11,22 @@
   <div class="topbar-inner">
     <div class="brand">Message Workflow</div>
     <nav class="tabs">
-      <a href="/">Overview</a>
-      <a href="/operators">By operator</a>
-      <a href="/customers">By customer</a>
-      <a href="/customers-operators">By customer &amp; operator</a>
+      <a href="/" data-path="/">Overview</a>
+      <a href="/operators" data-path="/operators">By operator</a>
+      <a href="/customers" data-path="/customers">By customer</a>
+      <a href="/customers-operators" data-path="/customers-operators">By customer &amp; operator</a>
     </nav>
   </div>
 </div>
 <main>
   <header>
     <h1 id="title">Loading…</h1>
-    <div class="meta"><span id="dot" class="status-dot"></span><span id="updated">Loading…</span></div>
+    <div class="header-controls">
+      <label class="period-label">Period <select id="period"></select></label>
+      <div class="meta"><span id="dot" class="status-dot"></span><span id="updated">Loading…</span></div>
+    </div>
   </header>
+  <div class="meta" id="periodRange"></div>
 
   <div id="error" class="error"></div>
 
@@ -50,6 +54,7 @@
   </section>
 </main>
 
+<script src="/common.js"></script>
 <script>
   const PAGES = {
     '/operators':           { by: 'operator',          title: 'By mobile operator',           noun: 'operators' },
@@ -59,24 +64,6 @@
   const page = PAGES[location.pathname] || PAGES['/operators'];
   document.title = page.title + ' · Message Workflow';
   document.getElementById('title').textContent = page.title;
-  for (const a of document.querySelectorAll('.tabs a')) {
-    if (a.getAttribute('href') === location.pathname) a.setAttribute('aria-current', 'page');
-  }
-
-  const REFRESH_MS = 5000;
-  const nf = new Intl.NumberFormat();
-  const pct = (n, total) => total ? (100 * n / total).toFixed(1) + '%' : '0.0%';
-
-  function el(tag, attrs = {}, ...children) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (k === 'style') e.style.cssText = v;
-      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-      else e.setAttribute(k, v);
-    }
-    for (const c of children) e.append(c);
-    return e;
-  }
 
   // Numeric columns; "pct" ones also show a percentage of the row total.
   const NUM_COLS = [
@@ -140,6 +127,8 @@
   function render() {
     if (!data) return;
 
+    document.getElementById('periodRange').textContent = describePeriod(data.period);
+
     document.getElementById('head').replaceChildren(
       ...columns().map(c => {
         const th = el('th', { class: 'sortable' + (c.text ? ' text' : ''), onclick: () => setSort(c.key) }, c.label);
@@ -151,7 +140,8 @@
     const rows = visibleRows();
     const body = document.getElementById('rows');
     if (rows.length === 0) {
-      body.replaceChildren(el('tr', {}, el('td', { class: 'empty', colspan: String(columns().length + 1) }, 'No matching rows.')));
+      const message = data.rows.length === 0 ? 'No messages in this period.' : 'No matching rows.';
+      body.replaceChildren(el('tr', {}, el('td', { class: 'empty', colspan: String(columns().length + 1) }, message)));
     } else {
       body.replaceChildren(...rows.map(r => el('tr', {}, ...cells(r))));
     }
@@ -172,40 +162,20 @@
     if (data.keyLabels.length < 2 || opIndex < 0) { select.hidden = true; return; }
     const current = select.value;
     const ops = [...new Set(data.rows.map(r => r.keys[opIndex]))].sort();
+    if (current && !ops.includes(current)) ops.push(current);  // keep the user's choice even if the period has none
     select.replaceChildren(el('option', { value: '' }, 'All operators'),
-      ...ops.map(o => el('option', { value: o }, o)));
-    select.value = ops.includes(current) ? current : '';
+      ...ops.sort().map(o => el('option', { value: o }, o)));
+    select.value = current;
     select.hidden = false;
-  }
-
-  function showStatus(ok, text) {
-    document.getElementById('dot').className = 'status-dot' + (ok ? '' : ' err');
-    document.getElementById('updated').textContent = text;
-  }
-
-  async function refresh() {
-    const errBox = document.getElementById('error');
-    try {
-      const res = await fetch('/api/groups?by=' + encodeURIComponent(page.by), { cache: 'no-store' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || res.statusText);
-      data = json;
-      updateOperatorFilter();
-      render();
-      errBox.style.display = 'none';
-      showStatus(true, 'Updated ' + new Date().toLocaleTimeString());
-    } catch (e) {
-      errBox.textContent = 'Could not load statistics: ' + e.message +
-        (e instanceof TypeError ? ' (is the Java app still running?)' : '');
-      errBox.style.display = 'block';
-      showStatus(false, 'Update failed ' + new Date().toLocaleTimeString());
-    }
   }
 
   document.getElementById('search').addEventListener('input', render);
   document.getElementById('operatorFilter').addEventListener('change', render);
-  refresh();
-  setInterval(refresh, REFRESH_MS);
+  startAutoRefresh('/api/groups?by=' + encodeURIComponent(page.by), json => {
+    data = json;
+    updateOperatorFilter();
+    render();
+  });
 </script>
 </body>
 </html>

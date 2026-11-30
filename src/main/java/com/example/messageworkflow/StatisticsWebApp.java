@@ -13,6 +13,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
@@ -34,8 +35,11 @@ import java.util.stream.Collectors;
  *   /api/stats                    overview numbers as JSON
  *   /api/groups?by=operator       grouped numbers as JSON
  *                 (by = operator | customer | customer-operator)
+ *   Both accept &period=last-hour | last-4-hours | last-8-hours | today |
+ *                       yesterday | this-week | all (default all)
  *
  * Port: PORT environment variable, default 8080 (falls back to a free port if taken).
+ * Set OPEN_BROWSER=false to skip opening the browser.
  */
 public class StatisticsWebApp {
 
@@ -45,7 +49,8 @@ public class StatisticsWebApp {
             "/operators", new String[]{"/web/grouped.html", "text/html"},
             "/customers", new String[]{"/web/grouped.html", "text/html"},
             "/customers-operators", new String[]{"/web/grouped.html", "text/html"},
-            "/style.css", new String[]{"/web/style.css", "text/css"}
+            "/style.css", new String[]{"/web/style.css", "text/css"},
+            "/common.js", new String[]{"/web/common.js", "text/javascript"}
     );
 
     public static void main(String[] args) throws IOException {
@@ -77,6 +82,9 @@ public class StatisticsWebApp {
     }
 
     private static void openBrowser(URI uri) {
+        if ("false".equalsIgnoreCase(System.getenv("OPEN_BROWSER"))) {
+            return;
+        }
         try {
             if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
                 Desktop.getDesktop().browse(uri);
@@ -106,8 +114,10 @@ public class StatisticsWebApp {
     }
 
     private static void handleStats(HttpExchange ex) throws IOException {
+        Period period = Period.fromId(queryParam(ex, "period"));
+        Period.Range range = period.range(ZonedDateTime.now());
         try {
-            send(ex, 200, "application/json", statsJson(Stats.load()));
+            send(ex, 200, "application/json", statsJson(Stats.load(range), period, range));
         } catch (Exception e) {
             sendError(ex, 500, e);
         }
@@ -121,8 +131,11 @@ public class StatisticsWebApp {
                     "{\"error\":\"by must be operator, customer or customer-operator\"}");
             return;
         }
+        Period period = Period.fromId(queryParam(ex, "period"));
+        Period.Range range = period.range(ZonedDateTime.now());
         try {
-            send(ex, 200, "application/json", groupsJson(grouping, GroupStats.load(grouping)));
+            send(ex, 200, "application/json",
+                    groupsJson(grouping, GroupStats.load(grouping, range), period, range));
         } catch (Exception e) {
             sendError(ex, 500, e);
         }
@@ -130,8 +143,18 @@ public class StatisticsWebApp {
 
     // ---- JSON -------------------------------------------------------------
 
-    private static String statsJson(Stats s) {
+    /** The selected period and the list of all periods, for the page's dropdown. */
+    private static String periodJson(Period p, Period.Range r) {
+        return "\"period\":{\"id\":" + jsonString(p.id) + ",\"label\":" + jsonString(p.label)
+                + ",\"from\":" + jsonTime(r.from()) + ",\"to\":" + jsonTime(r.to()) + "},"
+                + "\"periods\":[" + java.util.Arrays.stream(Period.values())
+                        .map(x -> "{\"id\":" + jsonString(x.id) + ",\"label\":" + jsonString(x.label) + "}")
+                        .collect(Collectors.joining(",")) + "],";
+    }
+
+    private static String statsJson(Stats s, Period p, Period.Range r) {
         return "{"
+                + periodJson(p, r)
                 + "\"firstAt\":" + jsonTime(s.firstAt()) + ","
                 + "\"lastAt\":" + jsonTime(s.lastAt()) + ","
                 + "\"loadedAt\":" + jsonTime(OffsetDateTime.now()) + ","
@@ -150,8 +173,9 @@ public class StatisticsWebApp {
                 c.total(), c.enroute(), c.pending(), c.successful(), c.failed());
     }
 
-    private static String groupsJson(GroupStats.Grouping g, List<GroupStats.Row> rows) {
+    private static String groupsJson(GroupStats.Grouping g, List<GroupStats.Row> rows, Period p, Period.Range range) {
         return "{"
+                + periodJson(p, range)
                 + "\"by\":" + jsonString(g.id) + ","
                 + "\"keyLabels\":" + jsonArray(g.labels) + ","
                 + "\"loadedAt\":" + jsonTime(OffsetDateTime.now()) + ","

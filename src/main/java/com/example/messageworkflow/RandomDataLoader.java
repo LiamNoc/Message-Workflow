@@ -18,7 +18,8 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 public class RandomDataLoader {
 
-    private static final int BATCH_SIZE = 500;
+    private static final int BATCH_SIZE = 5_000;
+    private static final int PROGRESS_EVERY = 100_000;
     private static final int DAYS_OF_HISTORY = 30;
 
     private static final String INSERT_SQL = """
@@ -82,7 +83,9 @@ public class RandomDataLoader {
                 if (i % BATCH_SIZE == 0 || i == rowCount) {
                     ps.executeBatch();
                     conn.commit();
-                    System.out.printf("Inserted %d / %d%n", i, rowCount);
+                }
+                if (i % PROGRESS_EVERY == 0 || i == rowCount) {
+                    System.out.printf("Inserted %,d / %,d%n", i, rowCount);
                 }
             }
         }

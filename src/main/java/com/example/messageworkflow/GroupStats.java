@@ -1,9 +1,9 @@
 package com.example.messageworkflow;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -43,7 +43,7 @@ final class GroupStats {
     private GroupStats() {
     }
 
-    static List<Row> load(Grouping grouping) throws SQLException {
+    static List<Row> load(Grouping grouping, Period.Range range) throws SQLException {
         int keyCount = grouping.columns.size();
         String keySelect = grouping.columns.stream()
                 .map(c -> "COALESCE(" + c + ", '(none)')")
@@ -61,13 +61,15 @@ final class GroupStats {
                 + " count(*) FILTER (WHERE report_status = 'S') AS successful,"
                 + " count(*) FILTER (WHERE report_status = 'F') AS failed"
                 + " FROM message_workflow"
+                + range.whereClause()
                 + " GROUP BY " + groupBy
                 + " ORDER BY total DESC, " + groupBy;
 
         List<Row> rows = new ArrayList<>();
         try (Connection conn = Db.connect();
-             Statement st = conn.createStatement();
-             ResultSet rs = st.executeQuery(sql)) {
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            range.bind(ps);
+            ResultSet rs = ps.executeQuery();
             while (rs.next()) {
                 List<String> keys = new ArrayList<>(keyCount);
                 for (int i = 1; i <= keyCount; i++) {

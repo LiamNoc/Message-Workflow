@@ -11,18 +11,22 @@
   <div class="topbar-inner">
     <div class="brand">Message Workflow</div>
     <nav class="tabs">
-      <a href="/">Overview</a>
-      <a href="/operators">By operator</a>
-      <a href="/customers">By customer</a>
-      <a href="/customers-operators">By customer &amp; operator</a>
+      <a href="/" data-path="/">Overview</a>
+      <a href="/operators" data-path="/operators">By operator</a>
+      <a href="/customers" data-path="/customers">By customer</a>
+      <a href="/customers-operators" data-path="/customers-operators">By customer &amp; operator</a>
     </nav>
   </div>
 </div>
 <main>
   <header>
     <h1>Overview</h1>
-    <div class="meta"><span id="dot" class="status-dot"></span><span id="updated">Loading…</span></div>
+    <div class="header-controls">
+      <label class="period-label">Period <select id="period"></select></label>
+      <div class="meta"><span id="dot" class="status-dot"></span><span id="updated">Loading…</span></div>
+    </div>
   </header>
+  <div class="meta" id="periodRange"></div>
   <div class="meta" id="range"></div>
 
   <div id="error" class="error"></div>
@@ -30,7 +34,7 @@
   <section class="tiles" id="tiles"></section>
 
   <section class="card">
-    <h2>Delivery report status (all messages)</h2>
+    <h2>Delivery report status (all messages in period)</h2>
     <div class="bar" id="bar"></div>
     <div class="legend" id="legend"></div>
   </section>
@@ -47,40 +51,23 @@
   </section>
 </main>
 
+<script src="/common.js"></script>
 <script>
-  for (const a of document.querySelectorAll('.tabs a')) {
-    if (a.getAttribute('href') === location.pathname) a.setAttribute('aria-current', 'page');
-  }
-
-  const REFRESH_MS = 5000;
-  const nf = new Intl.NumberFormat();
-  const pct = (n, total) => total ? (100 * n / total).toFixed(1) + '%' : '0.0%';
-  const fmtTime = iso => iso ? new Date(iso).toLocaleString() : '—';
-
-  function el(tag, attrs = {}, ...children) {
-    const e = document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      if (k === 'style') e.style.cssText = v; else e.setAttribute(k, v);
-    }
-    for (const c of children) e.append(c);
-    return e;
-  }
-
   function render(s) {
     const all = s.all;
 
     const tiles = [
-      { label: 'Received from application (AO)', value: s.ao.total, of: all.total, accent: 'var(--ao)' },
-      { label: 'Enroute', value: all.enroute, of: all.total, accent: 'var(--enroute)' },
-      { label: 'Pending report', value: all.pending, of: all.total, accent: 'var(--pending)' },
-      { label: 'Successful delivery', value: all.successful, of: all.total, accent: 'var(--ok)' },
-      { label: 'Failed delivery', value: all.failed, of: all.total, accent: 'var(--fail)' },
+      { label: 'Received from application (AO)', value: s.ao.total, accent: 'var(--ao)' },
+      { label: 'Enroute', value: all.enroute, accent: 'var(--enroute)' },
+      { label: 'Pending report', value: all.pending, accent: 'var(--pending)' },
+      { label: 'Successful delivery', value: all.successful, accent: 'var(--ok)' },
+      { label: 'Failed delivery', value: all.failed, accent: 'var(--fail)' },
     ];
     document.getElementById('tiles').replaceChildren(...tiles.map(t =>
       el('div', { class: 'tile', style: '--tile-accent:' + t.accent },
         el('div', { class: 'label' }, t.label),
         el('div', { class: 'value' }, nf.format(t.value)),
-        el('div', { class: 'pct' }, pct(t.value, t.of) + ' of ' + nf.format(t.of) + ' messages'))));
+        el('div', { class: 'pct' }, pct(t.value, all.total) + ' of ' + nf.format(all.total) + ' messages'))));
 
     const parts = [
       { label: 'Successful', n: all.successful, c: 'var(--ok)' },
@@ -98,35 +85,13 @@
         ...[s.ao, s.mo, s.all].map(c =>
           el('td', {}, nf.format(c[m.key]), el('span', { class: 'p' }, pct(c[m.key], c.total)))))));
 
+    document.getElementById('periodRange').textContent = describePeriod(s.period);
     document.getElementById('range').textContent = all.total
-      ? `Messages from ${fmtTime(s.firstAt)} to ${fmtTime(s.lastAt)}`
-      : 'The message_workflow table is empty.';
+      ? `First message ${fmtTime(s.firstAt)} · last message ${fmtTime(s.lastAt)}`
+      : 'No messages in this period.';
   }
 
-  function showStatus(ok, text) {
-    document.getElementById('dot').className = 'status-dot' + (ok ? '' : ' err');
-    document.getElementById('updated').textContent = text;
-  }
-
-  async function refresh() {
-    const errBox = document.getElementById('error');
-    try {
-      const res = await fetch('/api/stats', { cache: 'no-store' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || res.statusText);
-      render(data);
-      errBox.style.display = 'none';
-      showStatus(true, 'Updated ' + new Date().toLocaleTimeString());
-    } catch (e) {
-      errBox.textContent = 'Could not load statistics: ' + e.message +
-        (e instanceof TypeError ? ' (is the Java app still running?)' : '');
-      errBox.style.display = 'block';
-      showStatus(false, 'Update failed ' + new Date().toLocaleTimeString());
-    }
-  }
-
-  refresh();
-  setInterval(refresh, REFRESH_MS);
+  startAutoRefresh('/api/stats', render);
 </script>
 </body>
 </html>

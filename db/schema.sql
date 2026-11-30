@@ -39,7 +39,14 @@ CREATE TABLE message_workflow (
     report_content  text
 );
 
-COMMENT ON TABLE  message_workflow                 IS 'Messages passing between applications and mobile operators, with their delivery reports';
+-- Speeds up the statistics dashboard. Every dashboard query filters on "timestamp"
+-- (the Period dropdown) and only reads the INCLUDEd columns, so Postgres can answer
+-- from this index alone without reading the table (an index-only scan).
+CREATE INDEX message_workflow_timestamp_idx
+    ON message_workflow ("timestamp")
+    INCLUDE (type, enroute, report_status, source, mobile_operator);
+
+COMMENT ON TABLE  message_workflow                IS 'Messages passing between applications and mobile operators, with their delivery reports';
 COMMENT ON COLUMN message_workflow.type            IS 'AO = application originated, MO = mobile originated';
 COMMENT ON COLUMN message_workflow.source          IS 'Customer name';
 COMMENT ON COLUMN message_workflow.destination     IS 'Telephone number';
