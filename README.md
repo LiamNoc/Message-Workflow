@@ -73,4 +73,17 @@ The website has four pages, refreshing every 5 seconds:
 - **By customer**: the same figures for each customer
 - **By customer & operator**: the same figures for each customer and operator pair
 
+Each page has a **Period** filter: last hour, last 4 hours, last 8 hours, today,
+yesterday, this week or all.
+
 Set the `PORT` environment variable to use a different port.
+
+### Screenshots
+
+The overview page, with about a million messages in the table:
+
+![Dashboard overview page](docs/dashboard-overview.png)
+
+The "By operator" page:
+
+![Dashboard by mobile operator page](docs/dashboard-operators.png)
